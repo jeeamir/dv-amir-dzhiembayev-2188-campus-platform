@@ -11,12 +11,15 @@ class Base(DeclarativeBase):
     pass
 
 
-class Item(Base):
-    __tablename__ = "items"
+class Recipe(Base):
+    __tablename__ = "recipes"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
+    ingredients: Mapped[str] = mapped_column(Text, default="")
+    cook_time_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    servings: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None))
     attachment_key: Mapped[str | None] = mapped_column(String(300), nullable=True)
     attachment_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -45,6 +48,6 @@ class Database:
         except Exception:
             return False
 
-    def count_items(self) -> int:
+    def count_recipes(self) -> int:
         with self.session() as s:
-            return s.scalar(select(func.count()).select_from(Item)) or 0
+            return s.scalar(select(func.count()).select_from(Recipe)) or 0

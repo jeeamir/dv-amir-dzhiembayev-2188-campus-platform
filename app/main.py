@@ -1,4 +1,4 @@
-"""campus-app HTTP API (FastAPI)."""
+"""Recipe book app HTTP API (FastAPI)."""
 
 import html
 import logging
@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from .analytics import Analytics
 from .config import ConfigError, Settings, load_settings
-from .db import Database, Item
+from .db import Database, Recipe
 from .logs import setup_logging
 from .security import check_password
 from .storage import make_storage
@@ -25,12 +25,15 @@ log = logging.getLogger("campus")
 HOSTNAME = socket.gethostname()
 
 
-class ItemIn(BaseModel):
+class RecipeIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
+    ingredients: str = Field(default="", max_length=5000)
+    cook_time_minutes: int = Field(default=0, ge=0, le=1440)
+    servings: int = Field(default=1, ge=1, le=100)
 
 
-class ItemOut(ItemIn):
+class RecipeOut(RecipeIn):
     id: int
     created_at: str
     attachment_name: str | None = None
@@ -40,13 +43,16 @@ class PasswordIn(BaseModel):
     password: str
 
 
-def to_out(item: Item) -> ItemOut:
-    return ItemOut(
-        id=item.id,
-        title=item.title,
-        description=item.description,
-        created_at=item.created_at.isoformat(),
-        attachment_name=item.attachment_name,
+def to_out(recipe: Recipe) -> RecipeOut:
+    return RecipeOut(
+        id=recipe.id,
+        title=recipe.title,
+        description=recipe.description,
+        ingredients=recipe.ingredients,
+        cook_time_minutes=recipe.cook_time_minutes,
+        servings=recipe.servings,
+        created_at=recipe.created_at.isoformat(),
+        attachment_name=recipe.attachment_name,
     )
 
 
@@ -60,7 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     registry = CollectorRegistry()
     requests_total = Counter("http_requests_total", "HTTP requests", ["method", "route", "status"], registry=registry)
     latency = Histogram("http_request_duration_seconds", "Request latency", ["method", "route"], registry=registry)
-    items_total = Gauge("items_total", "Items stored in the database", registry=registry)
+    recipes_total = Gauge("recipes_total", "Recipes stored in the database", registry=registry)
     db_up = Gauge("db_up", "1 if the database answers", registry=registry)
 
     @asynccontextmanager
@@ -139,76 +145,88 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         up = db.ping()
         db_up.set(1 if up else 0)
         if up:
-            items_total.set(db.count_items())
+            recipes_total.set(db.count_recipes())
         return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
-    @app.get("/api/items", response_model=list[ItemOut])
-    def list_items(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+    @app.get("/api/recipes", response_model=list[RecipeOut])
+    def list_recipes(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
         with db.session() as s:
-            rows = s.scalars(select(Item).order_by(Item.id).limit(limit).offset(offset)).all()
-            return [to_out(i) for i in rows]
+            rows = s.scalars(select(Recipe).order_by(Recipe.id).limit(limit).offset(offset)).all()
+            return [to_out(r) for r in rows]
 
-    @app.post("/api/items", response_model=ItemOut, status_code=201)
-    def create_item(body: ItemIn):
+    @app.post("/api/recipes", response_model=RecipeOut, status_code=201)
+    def create_recipe(body: RecipeIn):
         with db.session() as s:
-            item = Item(title=body.title, description=body.description)
-            s.add(item)
+            recipe = Recipe(
+                title=body.title,
+                description=body.description,
+                ingredients=body.ingredients,
+                cook_time_minutes=body.cook_time_minutes,
+                servings=body.servings,
+            )
+            s.add(recipe)
             s.commit()
-            app.state.analytics.record("create", item.id)
-            return to_out(item)
+            app.state.analytics.record("create", recipe.id)
+            return to_out(recipe)
 
-    def get_or_404(s, item_id: int) -> Item:
-        item = s.get(Item, item_id)
-        if not item:
-            raise HTTPException(404, "item not found")
-        return item
+    def get_or_404(s, recipe_id: int) -> Recipe:
+        recipe = s.get(Recipe, recipe_id)
+        if not recipe:
+            raise HTTPException(404, "recipe not found")
+        return recipe
 
-    @app.get("/api/items/{item_id}", response_model=ItemOut)
-    def get_item(item_id: int):
+    @app.get("/api/recipes/{recipe_id}", response_model=RecipeOut)
+    def get_recipe(recipe_id: int):
         with db.session() as s:
-            return to_out(get_or_404(s, item_id))
+            return to_out(get_or_404(s, recipe_id))
 
-    @app.put("/api/items/{item_id}", response_model=ItemOut)
-    def update_item(item_id: int, body: ItemIn):
+    @app.put("/api/recipes/{recipe_id}", response_model=RecipeOut)
+    def update_recipe(recipe_id: int, body: RecipeIn):
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            item.title, item.description = body.title, body.description
+            recipe = get_or_404(s, recipe_id)
+            recipe.title, recipe.description, recipe.ingredients, recipe.cook_time_minutes, recipe.servings = (
+                body.title,
+                body.description,
+                body.ingredients,
+                body.cook_time_minutes,
+                body.servings,
+            )
             s.commit()
-            app.state.analytics.record("update", item.id)
-            return to_out(item)
+            app.state.analytics.record("update", recipe.id)
+            return to_out(recipe)
 
-    @app.delete("/api/items/{item_id}", status_code=204)
-    def delete_item(item_id: int):
+    @app.delete("/api/recipes/{recipe_id}", status_code=204)
+    def delete_recipe(recipe_id: int):
         with db.session() as s:
-            s.delete(get_or_404(s, item_id))
+            s.delete(get_or_404(s, recipe_id))
             s.commit()
-            app.state.analytics.record("delete", item_id)
+            app.state.analytics.record("delete", recipe_id)
         return Response(status_code=204)
 
-    @app.post("/api/items/{item_id}/attachment", response_model=ItemOut)
-    async def upload(item_id: int, file: UploadFile):
+    @app.post("/api/recipes/{recipe_id}/attachment", response_model=RecipeOut)
+    async def upload(recipe_id: int, file: UploadFile):
         data = await file.read()
         if len(data) > 10 * 1024 * 1024:
             raise HTTPException(413, "file too large (max 10 MB)")
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            key = f"items/{item_id}/{uuid.uuid4().hex}"
+            recipe = get_or_404(s, recipe_id)
+            key = f"recipes/{recipe_id}/{uuid.uuid4().hex}"
             storage.put(key, data, file.content_type or "application/octet-stream")
-            item.attachment_key, item.attachment_name = key, file.filename
-            item.attachment_type = file.content_type
+            recipe.attachment_key, recipe.attachment_name = key, file.filename
+            recipe.attachment_type = file.content_type
             s.commit()
-            app.state.analytics.record("attach", item.id)
-            return to_out(item)
+            app.state.analytics.record("attach", recipe.id)
+            return to_out(recipe)
 
-    @app.get("/api/items/{item_id}/attachment")
-    def download(item_id: int):
+    @app.get("/api/recipes/{recipe_id}/attachment")
+    def download(recipe_id: int):
         with db.session() as s:
-            item = get_or_404(s, item_id)
-            if not item.attachment_key:
+            recipe = get_or_404(s, recipe_id)
+            if not recipe.attachment_key:
                 raise HTTPException(404, "no attachment")
-            data = storage.get(item.attachment_key)
-            headers = {"content-disposition": f'attachment; filename="{item.attachment_name}"'}
-            return Response(data, media_type=item.attachment_type or "application/octet-stream", headers=headers)
+            data = storage.get(recipe.attachment_key)
+            headers = {"content-disposition": f'attachment; filename="{recipe.attachment_name}"'}
+            return Response(data, media_type=recipe.attachment_type or "application/octet-stream", headers=headers)
 
     @app.post("/api/admin/check-password")
     def password_policy(body: PasswordIn):

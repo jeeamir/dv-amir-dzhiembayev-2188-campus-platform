@@ -33,30 +33,30 @@ def test_home_and_info_show_owner(client):
     assert info["db_engine"] == "sqlite"
 
 
-def test_items_crud(client):
-    r = client.post("/api/items", json={"title": "Lab 1", "description": "docker"})
+def test_recipes_crud(client):
+    r = client.post("/api/recipes", json={"title": "Lab 1", "description": "docker"})
     assert r.status_code == 201
-    item_id = r.json()["id"]
-    assert client.get(f"/api/items/{item_id}").json()["title"] == "Lab 1"
-    r = client.put(f"/api/items/{item_id}", json={"title": "Lab 1 v2"})
+    recipe_id = r.json()["id"]
+    assert client.get(f"/api/recipes/{recipe_id}").json()["title"] == "Lab 1"
+    r = client.put(f"/api/recipes/{recipe_id}", json={"title": "Lab 1 v2"})
     assert r.json()["title"] == "Lab 1 v2"
-    assert len(client.get("/api/items").json()) == 1
-    assert client.delete(f"/api/items/{item_id}").status_code == 204
-    assert client.get(f"/api/items/{item_id}").status_code == 404
+    assert len(client.get("/api/recipes").json()) == 1
+    assert client.delete(f"/api/recipes/{recipe_id}").status_code == 204
+    assert client.get(f"/api/recipes/{recipe_id}").status_code == 404
 
 
 def test_attachment_roundtrip(client):
-    item_id = client.post("/api/items", json={"title": "with file"}).json()["id"]
-    r = client.post(f"/api/items/{item_id}/attachment", files={"file": ("a.txt", b"hello", "text/plain")})
+    recipe_id = client.post("/api/recipes", json={"title": "with file"}).json()["id"]
+    r = client.post(f"/api/recipes/{recipe_id}/attachment", files={"file": ("a.txt", b"hello", "text/plain")})
     assert r.json()["attachment_name"] == "a.txt"
-    assert client.get(f"/api/items/{item_id}/attachment").content == b"hello"
+    assert client.get(f"/api/recipes/{recipe_id}/attachment").content == b"hello"
 
 
 def test_metrics(client):
-    client.post("/api/items", json={"title": "m"})
+    client.post("/api/recipes", json={"title": "m"})
     body = client.get("/metrics").text
     assert "http_requests_total" in body
-    assert "items_total 1.0" in body
+    assert "recipes_total 1.0" in body
     assert "db_up 1.0" in body
 
 
@@ -86,3 +86,51 @@ def test_secrets_from_files(tmp_path, monkeypatch):
     assert s.secret_key == GOOD_KEY
     assert s.db_url == "postgresql+psycopg://app_rw:p%40ss%2Fword@db:5432/campus"
     assert s.db_engine == "postgresql"
+
+
+def test_recipe_fields(client):
+    r = client.post(
+        "/api/recipes",
+        json={
+            "title": "Beshbarmak",
+            "description": "Kazakh national dish with horse meat",
+            "ingredients": "horse meat, boiled potatoes, onions, water",
+            "cook_time_minutes": 210,
+            "servings": 5,
+        },
+    )
+
+    assert r.status_code == 201
+    recipe_id = r.json()["id"]
+
+    got = client.get(f"/api/recipes/{recipe_id}").json()
+    assert got["servings"] == 5
+    assert got["cook_time_minutes"] == 210
+
+
+def test_recipe_validation(client):
+    zero_servings_recipe = client.post(
+        "/api/recipes",
+        json={
+            "title": "Beshbarmak",
+            "description": "Kazakh national dish with horse meat",
+            "ingredients": "horse meat, boiled potatoes, onions, water",
+            "cook_time_minutes": 20,
+            "servings": 0,
+        },
+    )
+
+    assert zero_servings_recipe.status_code == 422
+
+    greater_cooking_time = client.post(
+        "/api/recipes",
+        json={
+            "title": "Beshbarmak",
+            "description": "Kazakh national dish with horse meat",
+            "ingredients": "horse meat, boiled potatoes, onions, water",
+            "cook_time_minutes": 4444,
+            "servings": 2,
+        },
+    )
+
+    assert greater_cooking_time.status_code == 422
