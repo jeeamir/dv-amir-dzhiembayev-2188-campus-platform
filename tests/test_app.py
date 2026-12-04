@@ -6,6 +6,9 @@ from app.main import create_app
 from app.security import check_password
 
 GOOD_KEY = "x" * 40
+WEAK_SHORT = "Beshbarmak#202"  # 14 chars, has symbol -> too short
+WEAK_NO_SYMBOL = "Beshbarmak20260"  # 15 chars, no symbol
+STRONG = "Beshbarmak#2026"  # 15 chars, upper, lower, digit, symbol
 
 
 @pytest.fixture
@@ -64,8 +67,18 @@ def test_password_checker(client):
     weak = client.post("/api/admin/check-password", json={"password": "password"}).json()
     assert weak["ok"] is False
     assert weak["rules"]["not_common"] is False
-    assert check_password("Str0ng!Passw0rd#2026")["ok"] is True
-    assert check_password("Short1!", min_length=12)["rules"]["min_length"] is False
+    assert weak["min_length"] == 15
+    assert weak["require_symbol"] is True
+
+    short = check_password(WEAK_SHORT)
+    assert short["rules"]["min_length"] is False
+    assert short["ok"] is False
+
+    no_symbol = check_password(WEAK_NO_SYMBOL)
+    assert no_symbol["rules"]["has_symbol"] is False
+    assert no_symbol["ok"] is False
+
+    assert check_password(STRONG)["ok"] is True
 
 
 def test_secret_key_required(monkeypatch):
@@ -134,3 +147,25 @@ def test_recipe_validation(client):
     )
 
     assert greater_cooking_time.status_code == 422
+
+
+def test_password_symbol_optional(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", GOOD_KEY)
+    monkeypatch.setenv("DB_URL", "sqlite://")
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
+    monkeypatch.setenv("BUCKET", str(tmp_path / "uploads"))
+    monkeypatch.setenv("PASSWORD_REQUIRE_SYMBOL", "false")
+    with TestClient(create_app()) as c:
+        r = c.post("/api/admin/check-password", json={"password": WEAK_NO_SYMBOL}).json()
+    assert r["require_symbol"] is False
+    assert r["rules"]["has_symbol"] is False
+    assert r["ok"] is True
+
+
+def test_require_symbol_env_parsing(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", GOOD_KEY)
+    monkeypatch.setenv("DB_URL", "sqlite://")
+    cases = [("", True), ("true", True), ("YES", True), ("1", True), ("false", False), ("0", False)]
+    for value, expected in cases:
+        monkeypatch.setenv("PASSWORD_REQUIRE_SYMBOL", value)
+        assert load_settings().password_require_symbol is expected

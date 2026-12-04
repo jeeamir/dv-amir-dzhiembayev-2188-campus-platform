@@ -230,7 +230,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/admin/check-password")
     def password_policy(body: PasswordIn):
-        return check_password(body.password, settings.password_min_length)
+        return check_password(
+            body.password,
+            min_length=settings.password_min_length,
+            require_symbol=settings.password_require_symbol,
+        )
 
     return app
 
