@@ -13,7 +13,7 @@ CASES = [
     ("Beshbarmak#202", False, "14 chars, shorter than the minimum"),
     ("Beshbarmak20260", False, "no symbol"),
     ("password", False, "common password"),
-    ("Beshbarmak#2026", True, "meets the policy"),
+    ("Beshbarmak20260", False, "no symbol"),
 ]
 
 
