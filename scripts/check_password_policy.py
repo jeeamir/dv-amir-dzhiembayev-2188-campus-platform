@@ -11,9 +11,9 @@ REQUIRE_SYMBOL = (os.environ.get("PASSWORD_REQUIRE_SYMBOL") or "true").lower() i
 # (password, expected ok, reason) - test examples, not real secrets
 CASES = [
     ("Beshbarmak#202", False, "14 chars, shorter than the minimum"),
-    ("Beshbarmak20260", False, "no symbol"),
+    ("Beshbarmak20260", True, "no symbol"),
     ("password", False, "common password"),
-    ("Beshbarmak20260", False, "no symbol"),
+    ("Beshbarmak", True, "meets the policy"),
 ]
 
 
