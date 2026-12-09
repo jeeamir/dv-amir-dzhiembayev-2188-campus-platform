@@ -1,0 +1,90 @@
+#!/bin/bash
+# k3s server bootstrap (cloud-init user data). Rendered by Terraform.
+set -euo pipefail
+
+# ---- 1. NAT instance for the private subnet (runs on every boot) ----
+cat > /usr/local/sbin/nat-setup.sh <<'NAT'
+#!/bin/bash
+set -euo pipefail
+sysctl -w net.ipv4.ip_forward=1
+IFACE=$(ip route show default | awk '{print $5; exit}')
+iptables -t nat -C POSTROUTING -s ${private_cidr} ! -d ${vpc_cidr} -o "$IFACE" -j MASQUERADE 2>/dev/null \
+  || iptables -t nat -A POSTROUTING -s ${private_cidr} ! -d ${vpc_cidr} -o "$IFACE" -j MASQUERADE
+iptables -C FORWARD -s ${private_cidr} -j ACCEPT 2>/dev/null || iptables -I FORWARD 1 -s ${private_cidr} -j ACCEPT
+iptables -C FORWARD -d ${private_cidr} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+  || iptables -I FORWARD 1 -d ${private_cidr} -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+NAT
+chmod 0755 /usr/local/sbin/nat-setup.sh
+
+cat > /etc/systemd/system/nat-setup.service <<'UNIT'
+[Unit]
+Description=NAT for the private subnet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/nat-setup.sh
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now nat-setup.service
+
+# ---- 2. AWS CLI (reads the join token from SSM with the node role) ----
+snap wait system seed.loaded
+snap install aws-cli --classic
+
+TOKEN=""
+for i in $(seq 1 30); do
+  TOKEN=$(/snap/bin/aws ssm get-parameter --region ${region} --name "${token_param}" \
+    --with-decryption --query Parameter.Value --output text 2>/dev/null) && break
+  sleep 10
+done
+[ -n "$TOKEN" ] || { echo "could not read the k3s token from SSM" >&2; exit 1; }
+
+# ---- 3. k3s server ----
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="${k3s_channel}" K3S_TOKEN="$TOKEN" sh -s - server \
+  --node-name "${prefix}-server" \
+  --write-kubeconfig-mode 0600 \
+  --secrets-encryption
+
+# ---- 4. ECR pull secret for the app namespace, refreshed every 6 h ----
+cat > /usr/local/sbin/ecr-pull-secret.sh <<'ECR'
+#!/bin/bash
+set -euo pipefail
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+KUBECTL="/usr/local/bin/k3s kubectl"
+PASS=$(/snap/bin/aws ecr get-login-password --region ${region})
+$KUBECTL get namespace ${k8s_namespace} >/dev/null 2>&1 || $KUBECTL create namespace ${k8s_namespace}
+$KUBECTL -n ${k8s_namespace} create secret docker-registry ecr-pull \
+  --docker-server=${registry_host} --docker-username=AWS --docker-password="$PASS" \
+  --dry-run=client -o yaml | $KUBECTL apply -f -
+ECR
+chmod 0755 /usr/local/sbin/ecr-pull-secret.sh
+
+cat > /etc/systemd/system/ecr-pull-secret.service <<'UNIT'
+[Unit]
+Description=Refresh the ECR image pull secret
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ecr-pull-secret.sh
+UNIT
+
+cat > /etc/systemd/system/ecr-pull-secret.timer <<'UNIT'
+[Unit]
+Description=Refresh the ECR image pull secret every 6 hours (tokens live 12 h)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ecr-pull-secret.timer

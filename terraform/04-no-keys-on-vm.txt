@@ -1,0 +1,8 @@
+$ /snap/bin/aws sts get-caller-identity
+{
+    UserId: AROAQYICPT2BISXKKGA5Q:i-0ab76c13d511bfef0,
+    Account: 052081696386,
+    Arn: arn:aws:sts::052081696386:assumed-role/dv-amir-dzhiembayev-2188-node-role/i-0ab76c13d511bfef0
+}
+$ 
+

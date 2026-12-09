@@ -1,0 +1,33 @@
+#!/bin/bash
+# k3s agent bootstrap (cloud-init user data). Rendered by Terraform.
+# The agent has no public IP: it reaches the internet through the NAT on the server.
+set -euo pipefail
+
+# ---- 1. Wait for internet via the NAT instance ----
+for i in $(seq 1 60); do
+  curl -sf --max-time 5 -o /dev/null https://get.k3s.io && break
+  sleep 10
+done
+
+# ---- 2. AWS CLI (reads the join token from SSM with the node role) ----
+snap wait system seed.loaded
+snap install aws-cli --classic
+
+TOKEN=""
+for i in $(seq 1 30); do
+  TOKEN=$(/snap/bin/aws ssm get-parameter --region ${region} --name "${token_param}" \
+    --with-decryption --query Parameter.Value --output text 2>/dev/null) && break
+  sleep 10
+done
+[ -n "$TOKEN" ] || { echo "could not read the k3s token from SSM" >&2; exit 1; }
+
+# ---- 3. Wait for the k3s server API ----
+for i in $(seq 1 60); do
+  curl -sk --max-time 5 -o /dev/null https://${server_ip}:6443/ping && break
+  sleep 10
+done
+
+# ---- 4. k3s agent ----
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="${k3s_channel}" \
+  K3S_URL="https://${server_ip}:6443" K3S_TOKEN="$TOKEN" sh -s - agent \
+  --node-name "${prefix}-agent"
