@@ -20,11 +20,14 @@ resource "aws_iam_role" "github_actions" {
         StringEquals = { "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com" }
         # Only this repo, and only main, release tags or the protected "prod" environment.
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = [
-            "repo:${var.github_repo}:ref:refs/heads/main",
-            "repo:${var.github_repo}:ref:refs/tags/v*",
-            "repo:${var.github_repo}:environment:prod",
-          ]
+          # Both subject formats: classic (owner/repo) and immutable IDs (owner@id/repo@id).
+          "token.actions.githubusercontent.com:sub" = flatten([
+            for repo in [var.github_repo, var.github_repo_with_ids] : [
+              "repo:${repo}:ref:refs/heads/main",
+              "repo:${repo}:ref:refs/tags/v*",
+              "repo:${repo}:environment:prod",
+            ]
+          ])
         }
       }
     }]
