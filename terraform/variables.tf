@@ -69,3 +69,9 @@ variable "github_repo" {
   type        = string
   default     = "jeeamir/dv-amir-dzhiembayev-2188-campus-platform"
 }
+
+variable "github_repo_with_ids" {
+  description = "Same repo in GitHub's immutable-ID subject format (owner@owner_id/repo@repo_id), seen in CloudTrail"
+  type        = string
+  default     = "jeeamir@155075634/dv-amir-dzhiembayev-2188-campus-platform@1470229565"
+}
