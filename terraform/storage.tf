@@ -1,6 +1,4 @@
-# Accepted: SSE-S3 (AES256) at rest; a customer-managed KMS key costs money outside the free tier.
 # Accepted: access logging would need a second bucket; backups are written only by the node role.
-#trivy:ignore:aws-s3-encryption-customer-key
 #trivy:ignore:aws-s3-enable-bucket-logging
 resource "aws_s3_bucket" "backups" {
   bucket        = "${var.prefix}-db-backups"
@@ -15,6 +13,8 @@ resource "aws_s3_bucket_public_access_block" "backups" {
   restrict_public_buckets = true
 }
 
+# Accepted: SSE-S3 (AES256) at rest; a customer-managed KMS key costs money outside the free tier.
+#trivy:ignore:aws-s3-encryption-customer-key
 resource "aws_s3_bucket_server_side_encryption_configuration" "backups" {
   bucket = aws_s3_bucket.backups.id
 
