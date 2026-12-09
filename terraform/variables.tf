@@ -63,3 +63,9 @@ variable "log_retention_days" {
   type        = number
   default     = 7
 }
+
+variable "github_repo" {
+  description = "owner/name of the GitHub repo whose Actions may assume the CI role (OIDC)"
+  type        = string
+  default     = "jeeamir/dv-amir-dzhiembayev-2188-campus-platform"
+}

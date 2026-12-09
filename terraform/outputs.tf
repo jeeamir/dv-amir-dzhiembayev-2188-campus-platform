@@ -72,3 +72,8 @@ output "kubectl_tunnel_command" {
   description = "Run in a separate terminal, then use kubectl against https://127.0.0.1:6443"
   value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.server.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=6443,localPortNumber=6443"
 }
+
+output "github_actions_role_arn" {
+  description = "Set as the GitHub repository variable AWS_ROLE_ARN"
+  value       = aws_iam_role.github_actions.arn
+}

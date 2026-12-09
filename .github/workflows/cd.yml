@@ -1,0 +1,113 @@
+# CD: merge to main -> build -> push to ECR (tag = git SHA) -> deploy.
+#     tag v*        -> same image gets the semver tag -> deploy to "prod" after approval -> GitHub Release.
+#     manual run    -> roll back / redeploy any existing tag (approval required).
+# AWS access is OIDC only (no AWS keys in GitHub). Repo variables: AWS_ROLE_ARN, SERVER_INSTANCE_ID.
+name: cd
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (git SHA or vX.Y.Z). Use the previous one to roll back."
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  ECR_REPOSITORY: dv-amir-dzhiembayev-2188/recipe-book
+
+jobs:
+  build-push:
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push (tag = git SHA, never latest)
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          IMAGE="$REGISTRY/$ECR_REPOSITORY:$GITHUB_SHA"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          docker image ls "$REGISTRY/$ECR_REPOSITORY"
+
+  deploy-main:
+    needs: build-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy the SHA image to the cluster (via SSM)
+        env:
+          SERVER_INSTANCE_ID: ${{ vars.SERVER_INSTANCE_ID }}
+        run: ops/remote-deploy.sh "$GITHUB_SHA" "$GITHUB_SHA"
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: prod # required reviewer must approve before this job runs
+    permissions:
+      contents: write # create the GitHub Release
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Add the semver tag to the image built for this commit (same digest)
+        run: |
+          MANIFEST="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$GITHUB_SHA" --query 'images[0].imageManifest' --output text)"
+          MEDIA_TYPE="$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$GITHUB_SHA" --query 'images[0].imageManifestMediaType' --output text)"
+          if [ "$MANIFEST" = "None" ] || [ -z "$MANIFEST" ]; then
+            echo "no image for $GITHUB_SHA: tag a commit that was merged to main" >&2; exit 1
+          fi
+          aws ecr put-image --repository-name "$ECR_REPOSITORY" --image-tag "$GITHUB_REF_NAME" \
+            --image-manifest "$MANIFEST" --image-manifest-media-type "$MEDIA_TYPE" >/dev/null
+          aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$GITHUB_REF_NAME" \
+            --query 'imageDetails[0].{digest:imageDigest,tags:imageTags}'
+      - name: Deploy the release to prod (via SSM)
+        env:
+          SERVER_INSTANCE_ID: ${{ vars.SERVER_INSTANCE_ID }}
+        run: ops/remote-deploy.sh "$GITHUB_REF_NAME" "$GITHUB_REF_NAME"
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy the chosen tag (rollback = previous tag)
+        env:
+          SERVER_INSTANCE_ID: ${{ vars.SERVER_INSTANCE_ID }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: ops/remote-deploy.sh "$IMAGE_TAG" origin/main
