@@ -1,0 +1,37 @@
+# Apply with: k3s kubectl apply -k k8s/   (ops/deploy.sh sets the image tag first)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dv-amir-dzhiembayev-2188
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - app.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - networkpolicy.yaml
+
+# Non-secret configuration. A change creates a new ConfigMap name (hash suffix),
+# which rolls the Deployment automatically.
+configMapGenerator:
+  - name: dv-amir-dzhiembayev-2188-config
+    literals:
+      - APP_NAME=Recipe book
+      - APP_OWNER=Jiyembayev Amir
+      - APP_VERSION=dev
+      - LOG_LEVEL=INFO
+      - LOG_FORMAT=json
+      - PASSWORD_MIN_LENGTH=15
+      - PASSWORD_REQUIRE_SYMBOL=true
+      - STORAGE_BACKEND=local
+      - BUCKET=/app/data/uploads
+      - DB_URL=postgresql+psycopg://app_rw:${DB_PASSWORD}@dv-amir-dzhiembayev-2188-postgres:5432/campus
+  - name: dv-amir-dzhiembayev-2188-postgres-initdb
+    files:
+      - postgres/initdb.sh
+
+# Never "latest": ops/deploy.sh replaces newTag with the git SHA or the semver tag.
+images:
+  - name: recipe-book
+    newName: 052081696386.dkr.ecr.ap-southeast-2.amazonaws.com/dv-amir-dzhiembayev-2188/recipe-book
+    newTag: set-by-deploy

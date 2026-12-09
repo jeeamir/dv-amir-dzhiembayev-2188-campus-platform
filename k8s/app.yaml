@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-amir-dzhiembayev-2188-app
+  labels:
+    app.kubernetes.io/name: recipe-book
+    app.kubernetes.io/component: app
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10 # history for "kubectl rollout undo"
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # never fewer ready pods than desired: zero failed requests
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: recipe-book
+      app.kubernetes.io/component: app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: recipe-book
+        app.kubernetes.io/component: app
+        postgres-client: "true" # allowed by the NetworkPolicy to reach the DB
+    spec:
+      imagePullSecrets:
+        - name: ecr-pull # created/refreshed on the server by a systemd timer
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread replicas over both nodes, so losing a node keeps the app up.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: app
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: recipe-book
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: dv-amir-dzhiembayev-2188-config
+          env:
+            # Secrets are read from files (12-factor *_FILE), never from env values.
+            - name: DB_PASSWORD_FILE
+              value: /run/secrets/app/db_password
+            - name: SECRET_KEY_FILE
+              value: /run/secrets/app/secret_key
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              # let the endpoint be removed from the Service before the process stops
+              exec:
+                command: ["sleep", "5"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: app-secrets
+              mountPath: /run/secrets/app
+              readOnly: true
+            - name: uploads
+              mountPath: /app/data/uploads
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: app-secrets
+          secret:
+            secretName: dv-amir-dzhiembayev-2188-app-secrets # synced from SSM by ops/sync-secrets.sh
+            defaultMode: 0400
+        - name: uploads
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-amir-dzhiembayev-2188-app
+  labels:
+    app.kubernetes.io/name: recipe-book
+    app.kubernetes.io/component: app
+spec:
+  selector:
+    app.kubernetes.io/name: recipe-book
+    app.kubernetes.io/component: app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dv-amir-dzhiembayev-2188-app
+spec:
+  minAvailable: 1 # a node drain never takes the last replica
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: app
