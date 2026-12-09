@@ -10,6 +10,7 @@ resources:
   - ingress.yaml
   - hpa.yaml
   - networkpolicy.yaml
+  - backup-cronjob.yaml
 
 # Non-secret configuration. A change creates a new ConfigMap name (hash suffix),
 # which rolls the Deployment automatically.
