@@ -1,0 +1,68 @@
+# Prometheus + Alertmanager + Grafana + node-exporter + kube-state-metrics, sized for k3s.
+fullnameOverride: kps
+
+# k3s runs these inside the k3s binary: no separate targets to scrape.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    # pick up our ServiceMonitors and PrometheusRules from any namespace
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    nodeSelector: { kubernetes.io/hostname: dv-amir-dzhiembayev-2188-server }
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 1Gi }
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector: { kubernetes.io/hostname: dv-amir-dzhiembayev-2188-server }
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+prometheusOperator:
+  nodeSelector: { kubernetes.io/hostname: dv-amir-dzhiembayev-2188-server }
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  nodeSelector: { kubernetes.io/hostname: dv-amir-dzhiembayev-2188-server }
+
+grafana:
+  nodeSelector: { kubernetes.io/hostname: dv-amir-dzhiembayev-2188-server }
+  admin:
+    existingSecret: dv-amir-dzhiembayev-2188-grafana-admin # created from SSM by ops/install-observability.sh
+    userKey: admin-user
+    passwordKey: admin-password
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /grafana
+    pathType: Prefix
+    hosts: []
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana/"
+      serve_from_sub_path: true
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
