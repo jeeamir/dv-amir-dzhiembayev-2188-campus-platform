@@ -1,0 +1,105 @@
+# Nightly logical backup of the database to S3 on the variant schedule (29 4 * * * UTC).
+# Old backups are deleted by the S3 lifecycle rule after backup_retention_days (7).
+# The pod uses the node IAM role (instance metadata), so no AWS keys exist anywhere.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dv-amir-dzhiembayev-2188-db-backup
+spec:
+  schedule: "29 4 * * *" # variant backup_cron_utc
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: recipe-book
+            app.kubernetes.io/component: db-backup
+            postgres-client: "true"
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            # 1) dump the database (custom format) as the schema owner
+            - name: dump
+              image: postgres:17.6
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+                  export PGPASSWORD="$(cat /run/secrets/db/db_admin_password)"
+                  pg_dump -h dv-amir-dzhiembayev-2188-postgres -U admin -d campus -Fc -f /backup/campus.dump
+                  ls -l /backup/campus.dump
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                - name: db-secrets
+                  mountPath: /run/secrets/db
+                  readOnly: true
+          containers:
+            # 2) upload it to S3 with a UTC timestamp in the key
+            - name: upload
+              image: amazon/aws-cli:2.22.0
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  KEY="postgres/campus-$(date -u +%Y%m%dT%H%M%SZ).dump"
+                  aws s3 cp /backup/campus.dump "s3://$BUCKET/$KEY" --region "$AWS_REGION"
+                  echo "uploaded s3://$BUCKET/$KEY"
+              env:
+                - name: BUCKET
+                  value: dv-amir-dzhiembayev-2188-db-backups
+                - name: AWS_REGION
+                  value: ap-southeast-2
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backup
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
+            - name: db-secrets
+              secret:
+                secretName: dv-amir-dzhiembayev-2188-db-secrets
+                defaultMode: 0440
