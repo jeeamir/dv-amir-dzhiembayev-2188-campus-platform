@@ -1,0 +1,78 @@
+# Exposes PostgreSQL metrics (pg_up, connections, ...) for Prometheus.
+# Logs in as app_ro: read-only access, as the variant requires for reporting.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-amir-dzhiembayev-2188-postgres-exporter
+  labels:
+    app.kubernetes.io/name: recipe-book
+    app.kubernetes.io/component: postgres-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: postgres-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: recipe-book
+        app.kubernetes.io/component: postgres-exporter
+        postgres-client: "true"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+          env:
+            - name: DATA_SOURCE_URI
+              value: dv-amir-dzhiembayev-2188-postgres:5432/campus?sslmode=disable
+            - name: DATA_SOURCE_USER
+              value: app_ro
+            - name: DATA_SOURCE_PASS_FILE
+              value: /run/secrets/db/db_ro_password
+          ports:
+            - name: metrics
+              containerPort: 9187
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ro-password
+              mountPath: /run/secrets/db
+              readOnly: true
+      volumes:
+        - name: ro-password
+          secret:
+            secretName: dv-amir-dzhiembayev-2188-db-secrets
+            items:
+              - key: db_ro_password # only the read-only password is mounted
+                path: db_ro_password
+            defaultMode: 0444
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-amir-dzhiembayev-2188-postgres-exporter
+  labels:
+    app.kubernetes.io/component: postgres-exporter
+spec:
+  selector:
+    app.kubernetes.io/component: postgres-exporter
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: metrics

@@ -1,0 +1,20 @@
+# Fluent Bit (DaemonSet) ships every pod's logs to CloudWatch Logs (variant: cloud-logging-fluentbit).
+# AWS credentials come from the node IAM role; the log group and its 7-day retention are in Terraform.
+fullnameOverride: fluent-bit
+tolerations:
+  - operator: Exists
+resources:
+  requests: { cpu: 20m, memory: 48Mi }
+  limits: { memory: 128Mi }
+config:
+  # The chart's default input (tail /var/log/containers/*.log, cri parser) and
+  # kubernetes filter (Merge_Log On: the app's JSON fields like request_id become
+  # searchable fields) are kept; only the output changes.
+  outputs: |
+    [OUTPUT]
+        Name                cloudwatch_logs
+        Match               kube.*
+        region              ap-southeast-2
+        log_group_name      /dv-amir-dzhiembayev-2188/k8s
+        log_stream_prefix   pod-
+        auto_create_group   Off

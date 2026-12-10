@@ -11,6 +11,7 @@ resources:
   - hpa.yaml
   - networkpolicy.yaml
   - backup-cronjob.yaml
+  - postgres-exporter.yaml
 
 # Non-secret configuration. A change creates a new ConfigMap name (hash suffix),
 # which rolls the Deployment automatically.

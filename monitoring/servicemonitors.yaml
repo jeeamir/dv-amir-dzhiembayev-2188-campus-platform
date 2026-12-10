@@ -1,0 +1,31 @@
+# What Prometheus scrapes besides nodes and Kubernetes objects: the app and the DB exporter.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dv-amir-dzhiembayev-2188-app
+  namespace: dv-amir-dzhiembayev-2188-monitoring
+spec:
+  namespaceSelector:
+    matchNames: [dv-amir-dzhiembayev-2188]
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dv-amir-dzhiembayev-2188-postgres
+  namespace: dv-amir-dzhiembayev-2188-monitoring
+spec:
+  namespaceSelector:
+    matchNames: [dv-amir-dzhiembayev-2188]
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: postgres-exporter
+  endpoints:
+    - port: metrics
+      interval: 30s
