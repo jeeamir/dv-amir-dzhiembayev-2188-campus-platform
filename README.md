@@ -9,7 +9,7 @@ monitoring with alerts and central logs in CloudWatch.
 
 - **App:** `http://<server_public_ip>/` · API docs `/docs` · metrics `/metrics`
 - **Grafana:** `http://<server_public_ip>/grafana` (dashboard *Recipe book - RED, pods, nodes, DB*)
-- **Demo video:** _add link_
+- **Demo video:** https://youtu.be/umvhicKtXWA
 - **Decisions:** [docs/adr](docs/adr) · **Cost:** [docs/cost.md](docs/cost.md) · **Changes:** [CHANGELOG.md](CHANGELOG.md)
 
 ## Variant
